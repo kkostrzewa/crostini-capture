@@ -6,17 +6,95 @@
 #   some_cmd | ccap          copy piped input (no command header)
 #   ccap -f ...              wrap the copied text in ``` fences
 #
+# Clipboard backend (flag > $CCAP_BACKEND > default osc52):
+#   -o  OSC 52 escape sequence, written to the terminal (default)
+#   -x  xclip
+#   -w  wl-copy
+#   CCAP_BACKEND=osc52|xclip|wl
+#
+# Options may be combined (-fx) and must come before the command; "--" ends them.
 # Exit status is the command's exit status.
 
 set -o pipefail
 
-fence=0
-if [[ $1 == -f ]]; then fence=1; shift; fi
+# OSC 52 payloads (base64) above this size get a warning. The ChromeOS Terminal's
+# real limit is unverified: old hterm capped string sequences at 1024 bytes,
+# later hterm and the common osc52.el helper used 100000, and the current
+# Terminal app may not be hterm-based at all. 100000 is a conservative guess.
+OSC52_WARN_BYTES=100000
+WL_TIMEOUT=5
 
-copy() {
+usage_error() { echo "ccap: $*" >&2; exit 2; }
+
+fence=0
+backend=""
+while (( $# > 0 )); do
+  case $1 in
+    --) shift; break ;;
+    -[fxwo]*)
+      opts=${1#-}
+      [[ $opts =~ ^[fxwo]+$ ]] || break   # e.g. -foo: not ours, treat as the command
+      for (( i = 0; i < ${#opts}; i++ )); do
+        case ${opts:i:1} in
+          f) fence=1 ;;
+          x) backend=xclip ;;
+          w) backend=wl ;;
+          o) backend=osc52 ;;
+        esac
+      done
+      shift ;;
+    *) break ;;
+  esac
+done
+
+if [[ -z $backend ]]; then
+  backend=${CCAP_BACKEND:-osc52}
+  case $backend in
+    osc52|xclip|wl) ;;
+    *) usage_error "invalid CCAP_BACKEND '$backend' (expected osc52, xclip or wl)" ;;
+  esac
+fi
+
+copy_xclip() {
+  command -v xclip >/dev/null || { echo "xclip not installed" >"$err"; return 1; }
   # xclip forks to serve the selection; detach its fds so pipelines don't hang.
   # Keep stderr so a failure (e.g. "Can't open display") can be shown.
   xclip -selection clipboard -in 2>"$err" >/dev/null
+}
+
+copy_wl() {
+  command -v wl-copy >/dev/null || { echo "wl-copy not installed" >"$err"; return 1; }
+  # wl-copy hangs in Crostini; turn a hang into a reported failure.
+  timeout "$WL_TIMEOUT" wl-copy 2>"$err" >/dev/null
+  local rc=$?
+  (( rc == 124 )) && echo "wl-copy timed out after ${WL_TIMEOUT}s" >"$err"
+  return "$rc"
+}
+
+copy_osc52() {
+  # Write to the terminal itself: stdout may be piped or redirected.
+  if ! { : >/dev/tty; } 2>/dev/null; then
+    echo "no terminal (/dev/tty) to send OSC 52 to" >"$err"
+    return 1
+  fi
+  local b64 seq
+  b64=$(base64 -w0) || { echo "base64 failed" >"$err"; return 1; }
+  if (( ${#b64} > OSC52_WARN_BYTES )); then
+    echo "── ccap: warning: OSC 52 payload is ${#b64} bytes; the terminal may truncate or drop it ──" >&2
+  fi
+  seq=$'\e]52;c;'"$b64"$'\a'
+  # Inside tmux, pass the sequence through to the outer terminal (DCS, ESCs doubled).
+  # Needs "set -g allow-passthrough on" in tmux 3.3+.
+  [[ -n $TMUX ]] && seq=$'\ePtmux;\e'"$seq"$'\e\\'
+  printf '%s' "$seq" 2>"$err" >/dev/tty
+}
+
+copy() {
+  case $backend in
+    osc52) copy_osc52 ;;
+    xclip) copy_xclip ;;
+    wl)    copy_wl ;;
+  esac
 }
 
 tmp=$(mktemp) || exit 1
@@ -50,8 +128,8 @@ fi
 if copy <"$out"; then
   # Count what was actually copied; awk also counts a last line with no trailing newline.
   n=$(awk 'END { print NR }' "$out")
-  echo "── copied $n line$( (( n == 1 )) || echo s) to clipboard ──" >&2
+  echo "── copied $n line$( (( n == 1 )) || echo s) to clipboard ($backend) ──" >&2
 else
-  echo "── ccap: clipboard copy failed: $(tr '\n' ' ' <"$err")──" >&2
+  echo "── ccap: clipboard copy failed ($backend): $(tr '\n' ' ' <"$err")──" >&2
 fi
 exit "$rc"
