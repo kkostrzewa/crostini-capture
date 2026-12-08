@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ccap (Crostini Capture) - run a command, show its output, and copy "$ cmd" + output to the clipboard.
+#
+#   ccap ls -la              run a command (stdout+stderr captured)
+#   ccap 'ls | grep foo'     quote pipelines so ccap runs the whole thing
+#   some_cmd | ccap          copy piped input (no command header)
+#   ccap -f ...              wrap the copied text in ``` fences
+#
+# Exit status is the command's exit status.
+
+set -o pipefail
+
+fence=0
+if [[ $1 == -f ]]; then fence=1; shift; fi
+
+copy() {
+  # xclip forks to serve the selection; detach its fds so pipelines don't hang.
+  xclip -selection clipboard -in >/dev/null 2>&1
+}
+
+tmp=$(mktemp) || exit 1
+trap 'rm -f "$tmp"' EXIT
+
+if (( $# == 0 )); then
+  # Piped mode: tee stdin to the terminal and the buffer.
+  tee "$tmp"
+  rc=$?
+  header=""
+else
+  cmd="$*"
+  header="\$ $cmd"$'\n'
+  bash -c "$cmd" 2>&1 | tee "$tmp"
+  rc=$?
+fi
+
+{
+  (( fence )) && echo '```'
+  printf '%s' "$header"
+  cat "$tmp"
+  (( rc != 0 && $# > 0 )) && echo "[exit $rc]"
+  (( fence )) && echo '```'
+} | copy
+
+echo "── copied $(wc -l <"$tmp") lines to clipboard ──" >&2
+exit "$rc"
