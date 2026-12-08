@@ -21,7 +21,8 @@ copy() {
 
 tmp=$(mktemp) || exit 1
 err=$(mktemp) || exit 1
-trap 'rm -f "$tmp" "$err"' EXIT
+out=$(mktemp) || exit 1
+trap 'rm -f "$tmp" "$err" "$out"' EXIT
 
 if (( $# == 0 )); then
   # Piped mode: tee stdin to the terminal and the buffer.
@@ -41,10 +42,15 @@ fi
   cat "$tmp"
   (( rc != 0 && $# > 0 )) && echo "[exit $rc]"
   (( fence )) && echo '```'
-} | copy
+} >"$out"
 
-if (( ${PIPESTATUS[1]} == 0 )); then
-  echo "── copied $(wc -l <"$tmp") lines to clipboard ──" >&2
+# Keep the footer on its own line when the output lacks a trailing newline.
+[[ -s $tmp && -n $(tail -c1 "$tmp") ]] && echo >&2
+
+if copy <"$out"; then
+  # Count what was actually copied; awk also counts a last line with no trailing newline.
+  n=$(awk 'END { print NR }' "$out")
+  echo "── copied $n line$( (( n == 1 )) || echo s) to clipboard ──" >&2
 else
   echo "── ccap: clipboard copy failed: $(tr '\n' ' ' <"$err")──" >&2
 fi
