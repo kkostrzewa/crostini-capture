@@ -15,11 +15,13 @@ if [[ $1 == -f ]]; then fence=1; shift; fi
 
 copy() {
   # xclip forks to serve the selection; detach its fds so pipelines don't hang.
-  xclip -selection clipboard -in >/dev/null 2>&1
+  # Keep stderr so a failure (e.g. "Can't open display") can be shown.
+  xclip -selection clipboard -in 2>"$err" >/dev/null
 }
 
 tmp=$(mktemp) || exit 1
-trap 'rm -f "$tmp"' EXIT
+err=$(mktemp) || exit 1
+trap 'rm -f "$tmp" "$err"' EXIT
 
 if (( $# == 0 )); then
   # Piped mode: tee stdin to the terminal and the buffer.
@@ -41,5 +43,9 @@ fi
   (( fence )) && echo '```'
 } | copy
 
-echo "── copied $(wc -l <"$tmp") lines to clipboard ──" >&2
+if (( ${PIPESTATUS[1]} == 0 )); then
+  echo "── copied $(wc -l <"$tmp") lines to clipboard ──" >&2
+else
+  echo "── ccap: clipboard copy failed: $(tr '\n' ' ' <"$err")──" >&2
+fi
 exit "$rc"

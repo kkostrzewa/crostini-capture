@@ -71,6 +71,10 @@ To update later, run `git -C ~/crostini-capture pull`. The link means you don't 
 
 `ccap` uses `xclip`. In Crostini, `wl-copy` hangs because of the Wayland bridge (sommelier), so `ccap` doesn't use it.
 
+## Credits
+
+Written with [Claude Code](https://claude.com/claude-code) (Claude Opus 5.5). The commits are co-authored by Claude.
+
 ## License
 
 MIT
