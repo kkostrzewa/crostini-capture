@@ -4,6 +4,8 @@
 
 By default `ccap` copies with an OSC 52 escape sequence sent to the terminal, so it needs nothing installed and doesn't depend on the X or Wayland clipboard bridge.
 
+For why I wrote it and how it came together, see the blog post [Chromebook Linux & AI: Crostini & Paste Buffer, for a Kinder, Gentler Workflow](https://dot-star.blogspot.com/2026/12/chromebook-linux-ai-crostini-paste.html).
+
 ```sh
 ccap ls -la
 ccap 'dmesg | tail -20'   # quote pipelines
